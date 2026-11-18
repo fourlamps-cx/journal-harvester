@@ -1,0 +1,72 @@
+{
+  "schemaVersion": "mimosa-finding-ledger-batch/v1",
+  "batchId": "pretooluse-2042934205a2674a47c15421869aa7a9",
+  "runId": null,
+  "runStatus": "completed",
+  "coverage": {
+    "status": "complete",
+    "reasons": []
+  },
+  "source": {
+    "component": "zcode-hook",
+    "operationId": "PreToolUse"
+  },
+  "revision": null,
+  "diffHash": null,
+  "rulesVersion": null,
+  "sessionHash": "7eeea11314bb2bfc49358fbd904aaf2a64622a776998a85e455f805036a96cb5",
+  "reportRef": null,
+  "events": [
+    {
+      "eventId": "hook-c61676f8bb1a277c03972cb5ee855371",
+      "findingId": "mimosa-25a23a6eebb5ba5ef7d56d2e",
+      "type": "finding_blocked",
+      "at": "2026-11-18T15:45:48.892Z",
+      "identity": {
+        "projectRelativeFile": "harvester/cli.py",
+        "ruleId": "security",
+        "codeEvidenceHash": "e5dffb2c0cc68789d71760e77a2cfbac33a9b09c2925c19181a40146037d5110",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 5,
+      "endLine": 5,
+      "reasonCode": "deny",
+      "reportedToAgent": true,
+      "evidence": {
+        "kind": "source",
+        "boundary": "candidate",
+        "producer": "deterministic",
+        "evidenceHash": "e5dffb2c0cc68789d71760e77a2cfbac33a9b09c2925c19181a40146037d5110"
+      },
+      "sequence": 0
+    },
+    {
+      "eventId": "hook-5e1ebf04679ca2a79d7b4294f21a3591",
+      "findingId": "mimosa-25a23a6eebb5ba5ef7d56d2e",
+      "type": "finding_blocked",
+      "at": "2026-11-18T15:45:48.892Z",
+      "identity": {
+        "projectRelativeFile": "harvester/cli.py",
+        "ruleId": "security",
+        "codeEvidenceHash": "e5dffb2c0cc68789d71760e77a2cfbac33a9b09c2925c19181a40146037d5110",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 15,
+      "endLine": 15,
+      "reasonCode": "deny",
+      "reportedToAgent": true,
+      "evidence": {
+        "kind": "source",
+        "boundary": "candidate",
+        "producer": "deterministic",
+        "evidenceHash": "e5dffb2c0cc68789d71760e77a2cfbac33a9b09c2925c19181a40146037d5110"
+      },
+      "sequence": 1
+    }
+  ],
+  "observedFindingIds": [],
+  "verifiedFiles": [],
+  "recordedAt": "2026-11-18T15:45:49.270Z"
+}

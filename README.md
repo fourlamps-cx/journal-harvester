@@ -30,17 +30,33 @@
    ```
    zip 放到主控指定的地方（网盘/拷盘），主控统一入库文献库。
 
-## 订阅层（CDP 真浏览器）
+## 订阅层（CDP 真浏览器，Elsevier/Cloudflare 实战版）
 
-OA 层拿不到的（Elsevier/Wiley/Elsevier托管刊等），用你的**校园网/VPN + 真 Edge** 下：
+OA 层拿不到的（Elsevier/Wiley/Elsevier 托管刊等），用**校园网/VPN + 持久真浏览器**下。
+Cloudflare Turnstile 人机验证**不能自动破解**（不打码、不伪造、不轮换代理绕过）；
+本工具的做法是「**一次人工验证 + 持久 profile 复用 + 自动检测续跑**」——最接近全自动的合规方案：
 
-1. 完全退出 Edge，然后启动带调试端口的独立 profile（Edge 136+ 不允许默认 profile 开 CDP）：
+1. **起持久浏览器**（二选一；独立 profile 保留机构登录 + 过验证 cookie，窗口别关）：
+   - 双击仓库根目录 `启动CDP浏览器.bat`
+   - 或 `harvest browser`（自动探测 Edge/Chrome、端口复用，起过就复用）
+   - 脚本会自动给 profile 写入「**下载 PDF 而非自动打开**」偏好（`always_open_pdf_externally`）：
+     Elsevier 的 PDF 会以下载事件落地，脚本才能抓到字节（2026-11-19 实测，内联渲染拿不到 body）
+2. 在弹出的浏览器里打开任意一篇 ScienceDirect 文章，确认页头显示机构名
+   （如 Sun Yat-Sen University，机构认证生效）；如弹 Cloudflare 验证**手动点一次**——
+   验证 cookie 会留在这个 profile，之后同域下载通常不再拦。
+3. 批量下载（保持浏览器开着）：
    ```
-   "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --remote-debugging-port=9222 --user-data-dir=%USERPROFILE%\harvest_edge_profile --no-first-run
+   harvest cdp                 REM 自己名下的刊按 manifest 跑
+   harvest cdp --journal JDS   REM 只跑某本
+   harvest cdp --dois 10.1016/j.jgg.2026.04.014   REM 临时几篇，不用领刊
    ```
-2. 在这个 Edge 里随便访问一篇 ScienceDirect 文章，确认页头显示"Sun Yat-Sen University"
-   （机构认证生效）；如弹人机验证，手动点一次，cookie 会留在这个 profile 里。
-3. `harvest run --layer cdp`（保持这个 Edge 开着，低速 4-8s/篇；每 50 篇看一眼有没有验证码）。
+   遇验证页会**自动轮询等待**（默认 180s，`--verify-wait` 可调）：你在浏览器里过一次验证，
+   下载事件触发后自动存盘、自动跑下一篇，**不需要人回来敲回车**。
+4. `harvest report` 出汇总。
+
+实现细节（Elsevier 必须这样，裸构造 URL 会 403）：`cdp_fetch.py` 自动从 Crossref 补 PII →
+进文章页解析**带 md5 token 的 pdfft 直链** → 真页面导航触发下载；落盘前校验 %PDF- magic；
+manifest 写回**保留全部列**（oa_url/topic 等不丢）。
 
 ## 中文刊
 

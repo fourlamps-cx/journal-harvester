@@ -1,0 +1,48 @@
+{
+  "schemaVersion": "mimosa-finding-ledger-batch/v1",
+  "batchId": "pretooluse-ac26b4d88ab89887dfbb711cbf99d6d8",
+  "runId": null,
+  "runStatus": "completed",
+  "coverage": {
+    "status": "complete",
+    "reasons": []
+  },
+  "source": {
+    "component": "zcode-hook",
+    "operationId": "PreToolUse"
+  },
+  "revision": null,
+  "diffHash": null,
+  "rulesVersion": null,
+  "sessionHash": "7eeea11314bb2bfc49358fbd904aaf2a64622a776998a85e455f805036a96cb5",
+  "reportRef": null,
+  "events": [
+    {
+      "eventId": "hook-8ec885843a7d62054006e458c25722a5",
+      "findingId": "mimosa-bcd877cd742aae1eb455a6d2",
+      "type": "finding_blocked",
+      "at": "2026-11-18T15:54:31.827Z",
+      "identity": {
+        "projectRelativeFile": "harvester/cdp_fetch.py",
+        "ruleId": "security",
+        "codeEvidenceHash": "5606809122b3790e3d9635af6b5f3e69e4cd2ee9e1e352dc78092acbb3a45954",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 178,
+      "endLine": 178,
+      "reasonCode": "deny",
+      "reportedToAgent": true,
+      "evidence": {
+        "kind": "source",
+        "boundary": "candidate",
+        "producer": "deterministic",
+        "evidenceHash": "5606809122b3790e3d9635af6b5f3e69e4cd2ee9e1e352dc78092acbb3a45954"
+      },
+      "sequence": 0
+    }
+  ],
+  "observedFindingIds": [],
+  "verifiedFiles": [],
+  "recordedAt": "2026-11-18T15:54:32.194Z"
+}

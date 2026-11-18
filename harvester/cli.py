@@ -6,7 +6,9 @@
   list        看期刊分配表（--mine 只看自己的）
   claim N     领刊（N=编号或 slug）
   release N   退刊
-  run         跑自己领的刊的 OA 层（--layer cdp 切订阅层）
+  run         跑自己领的刊的 OA 层（--layer cdp 切旧订阅层）
+  browser     起/复用「持久 CDP 浏览器」（订阅层载体，窗口别关）
+  cdp         订阅层批量下载（Elsevier/Turnstile，人工过一次验证后自动接力）
   report      对自己领的刊出汇总
   pack        把某刊 PDF 打 zip + 校验和，供统一汇总传输
   enumerate   [主控] 从选刊表/ISSN 枚举 manifest
@@ -27,6 +29,7 @@ except Exception:
     pass
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HARVESTER_DIR = os.path.dirname(os.path.abspath(__file__))
 LEGACY = os.path.join(ROOT, "harvester", "legacy")
 CONFIG = os.path.join(ROOT, "config.toml")
 ASSIGN = os.path.join(ROOT, "ASSIGNMENTS.toml")
@@ -114,6 +117,24 @@ def run_legacy(script, args):
     r = subprocess.run(cmd)
     if r.returncode != 0:
         print(f"[warn] {script} 退出码 {r.returncode}")
+
+
+def run_tool(script, args):
+    """运行 harvester/ 下的新式工具：同进程 importlib 调其 main()，无 shell 无子进程。
+    script 是代码内固定常量，非用户输入（与 cmd_doi 的 load() 同一先例）。"""
+    import importlib.util
+    path = os.path.join(HARVESTER_DIR, script)
+    spec = importlib.util.spec_from_file_location("jh_" + script[:-3], path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    old_argv = sys.argv
+    sys.argv = [script] + list(args)
+    try:
+        rc = mod.main()
+    finally:
+        sys.argv = old_argv
+    if rc not in (None, 0):
+        print(f"[warn] {script} 退出码 {rc}")
 
 
 # ---------- 子命令 ----------
@@ -228,6 +249,51 @@ def cmd_run(args):
         st = "oa-done" if args.layer == "oa" else "cdp-done"
         if slug in journals and journals[slug].get("assignee") == me:
             journals[slug]["status"] = st
+            save_assignments(journals, order)
+
+
+def cmd_browser(args):
+    """起/复用持久 CDP 浏览器（独立 profile：机构登录态 + 过验证 cookie 的载体）。"""
+    cfg = load_config()
+    port = cfg.get("cdp", {}).get("port", 9222)
+    a = ["--port", str(port),
+         "--url", args.url or "https://www.sciencedirect.com"]
+    run_tool("start_cdp_browser.py", a)
+
+
+def cmd_cdp(args):
+    """订阅层批量下载（Elsevier/Cloudflare Turnstile，人工过一次验证后自动接力）。
+    默认对自己名下的刊按 manifest 跑；--dois 临时几篇不用领刊。"""
+    cfg = load_config()
+    port = cfg.get("cdp", {}).get("port", 9222)
+    corpus = cfg.get("task", {}).get("corpus", "corpus1")
+    base = ["--cdp", f"http://127.0.0.1:{port}",
+            "--verify-wait", str(args.verify_wait)]
+    if args.max:
+        base += ["--max", str(args.max)]
+    if args.dois:
+        out = os.path.join(cfg["paths"]["work_dir"], corpus, "pdfs", "_ad-hoc")
+        os.makedirs(out, exist_ok=True)
+        run_tool("cdp_fetch.py", base + ["--dois", args.dois, "--out-dir", out])
+        return
+    journals, _ = load_assignments()
+    me = cfg["me"]["name"]
+    mine = my_journals(journals, me)
+    if args.journal:
+        mine = [s for s in mine if args.journal.lower() in s.lower()]
+    if not mine:
+        die("你名下没有刊。先 harvest claim，或用 --dois 临时下几篇。")
+    for slug in mine:
+        mani, pdfs = resolve(cfg, slug)
+        if not os.path.exists(mani):
+            print(f"[skip] {slug}: manifest 缺失")
+            continue
+        os.makedirs(pdfs, exist_ok=True)
+        print(f"\n===== {slug}（CDP 订阅层）=====", flush=True)
+        run_tool("cdp_fetch.py", base + ["--manifest", mani, "--out-dir", pdfs])
+        journals, order = load_assignments()
+        if slug in journals and journals[slug].get("assignee") == me:
+            journals[slug]["status"] = "cdp-done"
             save_assignments(journals, order)
 
 
@@ -492,8 +558,9 @@ def cmd_doi(args):
     if status == "ok":
         print(f"== ok [{channel}] {os.path.getsize(out)//1024}KB -> {out}")
     else:
-        print("== 失败：各通道均未命中。订阅刊用校园网浏览器手动下，"
-              "或对 MDPI 类免费刊用 harvest run --layer cdp。")
+        print("== 失败：各通道均未命中。订阅刊（Elsevier 等）先 `harvest browser` 起持久浏览器，"
+              "在弹出的窗口过一次验证，再 `harvest cdp --dois " + doi + "`；"
+              "MDPI 类免费刊仍可 harvest run --layer cdp。")
         sys.exit(2)
 
 
@@ -512,6 +579,16 @@ def main():
     p.add_argument("--topic-only", action="store_true",
                    help="只下 filter 打过 topic=hit 的行")
     p.set_defaults(fn=cmd_run)
+    p = sub.add_parser("browser", help="起/复用持久 CDP 浏览器（订阅层载体，窗口别关）")
+    p.add_argument("--url", default="", help="启动后打开的页面（默认 ScienceDirect 预热）")
+    p.set_defaults(fn=cmd_browser)
+    p = sub.add_parser("cdp", help="订阅层批量下载（Elsevier/Turnstile，人工过一次验证后自动接力）")
+    p.add_argument("--journal", default="", help="只跑名下匹配该关键词的刊")
+    p.add_argument("--dois", default="", help="逗号分隔 DOI，临时几篇（不用领刊）")
+    p.add_argument("--max", type=int, default=0, help="本轮篇数上限（0=用默认 50）")
+    p.add_argument("--verify-wait", type=int, default=180,
+                   help="等人工过验证的最大秒数（默认 180）")
+    p.set_defaults(fn=cmd_cdp)
     sub.add_parser("report").set_defaults(fn=cmd_report)
     p = sub.add_parser("pack"); p.add_argument("journal", nargs="?", default=""); p.set_defaults(fn=cmd_pack)
     p = sub.add_parser("filter")
