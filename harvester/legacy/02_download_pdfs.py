@@ -214,6 +214,7 @@ def direct_urls(row):
         return [f"https://link.springer.com/content/pdf/{doi}"]          # 订阅内有效
     if d.startswith("10.1002/") or d.startswith("10.1111/"):
         return [f"https://onlinelibrary.wiley.com/doi/pdfdirect/{doi}"]  # 需会话
+    pii = (row.get("pii") or "").strip()
     if d.startswith("10.1016/") and pii:
         return [("https://www.sciencedirect.com/science/article/pii/"
                  f"{pii}/pdfft?isDTMRedir=true&download=true")]          # 需会话+PII

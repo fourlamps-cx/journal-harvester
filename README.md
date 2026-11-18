@@ -60,12 +60,21 @@ manifest 写回**保留全部列**（oa_url/topic 等不丢）。
 
 ## 中文刊
 
-走万方期刊页只读枚举 + 知网页面批量下载（不要写脚本自动点知网！风控会封）：
+**2026-11-19 实测边界**（挑了 3 家验证）：
 
-- 枚举：`python harvester\legacy\wanfang_crawl.py --out-dir <目录> --journal "畜牧兽医学报:xmsyxb:遗传育种"`
-  （万方 id 规律：拼音缩写 6 字母；栏目名各刊不同，试错即知）
-- 知网题录导出：检索页全选 → 导出 EndNote（每批 500）→ `python harvester\legacy\cnki_manifest.py parse --export xxx.txt --out manifest.csv`
-- 知网批量下载：结果页分批勾选（每批 ≤50）→ 下载 zip 解压 → `cnki_manifest.py match` 回填
+- **Crossref 注册、Elsevier 托管的中文刊**（Journal of Integrative Agriculture、JGG 等）：
+  与英文刊同一条漏斗——`harvest doi` OA 层（实测 epmc/unpaywall 对 JIA 不收录，正常落空）
+  → 落空后 `harvest cdp --dois <doi>`（实测 JIA 1025KB、JGG 1786KB 均 ok）。**能自动下**。
+- **纯中文核心刊**（遗传 10.16288、畜牧兽医学报 10.16831、中国畜牧杂志等）：DOI 注册在国内
+  （ISTIC/万方/CNKI），**Crossref 查无 → `harvest doi` 元数据层即断**，走下面两条通道。
+- **万方**：`wanfang_crawl.py` 只读枚举题录（实测畜牧兽医学报「遗传育种」栏目 1 页 10 条落 CSV；
+  用法 `python harvester\legacy\wanfang_crawl.py --out-dir <目录> --journal "畜牧兽医学报:xmsyxb:遗传育种" --max-pages 2`，
+  万方 id 规律：拼音缩写，栏目名各刊不同，试错即知；复用 9222 持久浏览器）。PDF 不在脚本范围。
+- **知网**：保持**人工批量**（风控红线，不要写脚本自动点！）——题录导出 + 回填工具照旧：
+  检索页全选 → 导出 EndNote（每批 500）→ `cnki_manifest.py parse --export xxx.txt --out manifest.csv`；
+  结果页分批勾选（每批 ≤50）→ 下载 zip 解压 → `cnki_manifest.py match` 回填。
+- 纯中文刊自有站的 OA 全文（如 xmsyxb.com）脚本暂不覆盖：官网手动下，或按需给
+  `legacy/02_download_pdfs.py` 的 `direct_urls()` 加对应前缀直链。
 
 ## 检索（先看量再决定下多少）
 
