@@ -9,6 +9,8 @@
   run         跑自己领的刊的 OA 层（--layer cdp 切旧订阅层）
   browser     起/复用「持久 CDP 浏览器」（订阅层载体，窗口别关）
   cdp         订阅层批量下载（Elsevier/Turnstile，人工过一次验证后自动接力）
+  tdm         Elsevier TDM API 下载（无浏览器、无验证码）
+  oa          PMC/仓储 OA 自动下载（无验证码）
   report      对自己领的刊出汇总
   pack        把某刊 PDF 打 zip + 校验和，供统一汇总传输
   enumerate   [主控] 从选刊表/ISSN 枚举 manifest
@@ -255,10 +257,56 @@ def cmd_run(args):
 def cmd_browser(args):
     """起/复用持久 CDP 浏览器（独立 profile：机构登录态 + 过验证 cookie 的载体）。"""
     cfg = load_config()
-    port = cfg.get("cdp", {}).get("port", 9222)
+    port = getattr(args, "port", 0) or cfg.get("cdp", {}).get("port", 9222)
     a = ["--port", str(port),
          "--url", args.url or "https://www.sciencedirect.com"]
     run_tool("start_cdp_browser.py", a)
+
+
+def cmd_tdm(args):
+    """Elsevier TDM API 下载（无浏览器、无验证码）。"""
+    cfg = load_config()
+    corpus = cfg.get("task", {}).get("corpus", "corpus1")
+    out = args.out_dir or os.path.join(cfg["paths"]["work_dir"], corpus, "pdfs", "_ad-hoc")
+    os.makedirs(out, exist_ok=True)
+    a = ["--out-dir", out]
+    if args.dois:
+        a += ["--dois", args.dois]
+    if args.manifest:
+        a += ["--manifest", args.manifest]
+    if args.max:
+        a += ["--max", str(args.max)]
+    if not args.dois and not args.manifest:
+        die("需要 --dois 或 --manifest")
+    run_tool("tdm_fetch.py", a)
+
+
+def cmd_oa(args):
+    """PMC/仓储 OA 自动下载（无验证码；优先 PMC 副本）。"""
+    cfg = load_config()
+    corpus = cfg.get("task", {}).get("corpus", "corpus1")
+    port = cfg.get("cdp", {}).get("port", 9222)
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=2) as r:
+            alive = r.status == 200
+    except Exception:
+        alive = False
+    if not alive:
+        print(f"[info] CDP {port} 未运行，先启动持久浏览器...", flush=True)
+        run_tool("start_cdp_browser.py", ["--port", str(port), "--url", "about:blank"])
+    out = args.out_dir or os.path.join(cfg["paths"]["work_dir"], corpus, "pdfs", "_ad-hoc")
+    os.makedirs(out, exist_ok=True)
+    a = ["--out-dir", out, "--cdp", f"http://127.0.0.1:{port}"]
+    if args.dois:
+        a += ["--dois", args.dois]
+    if args.manifest:
+        a += ["--manifest", args.manifest]
+    if args.max:
+        a += ["--max", str(args.max)]
+    if not args.dois and not args.manifest:
+        die("需要 --dois 或 --manifest")
+    run_tool("oa_fetch.py", a)
 
 
 def cmd_cdp(args):
@@ -374,7 +422,7 @@ def cmd_pack(args):
 
 def cmd_enumerate(args):
     cfg = load_config()
-    corpus = cfg.get("corpus", "corpus1")
+    corpus = cfg.get("task", {}).get("corpus", "corpus1")
     mdir = os.path.join(ROOT, "corpus", corpus, "manifests")
     os.makedirs(mdir, exist_ok=True)
     a = ["--issn", args.issn, "--from", args.from_date,
@@ -386,7 +434,7 @@ def cmd_enumerate(args):
 
 def cmd_precheck(args):
     cfg = load_config()
-    corpus = cfg.get("corpus", "corpus1")
+    corpus = cfg.get("task", {}).get("corpus", "corpus1")
     mdir = os.path.join(ROOT, "corpus", corpus, "manifests")
     os.environ.setdefault("HARVESTER_SECRETS_DIR",
                           os.path.join(ROOT, cfg["secrets"]["secrets_dir"]
@@ -581,7 +629,20 @@ def main():
     p.set_defaults(fn=cmd_run)
     p = sub.add_parser("browser", help="起/复用持久 CDP 浏览器（订阅层载体，窗口别关）")
     p.add_argument("--url", default="", help="启动后打开的页面（默认 ScienceDirect 预热）")
+    p.add_argument("--port", type=int, default=0, help="CDP 端口（默认读 config.toml 的 cdp.port）")
     p.set_defaults(fn=cmd_browser)
+    p = sub.add_parser("tdm", help="Elsevier TDM API 下载（无浏览器、无验证码）")
+    p.add_argument("--dois", default="", help="逗号分隔 DOI")
+    p.add_argument("--manifest", default="", help="manifest.csv（含 doi 列）")
+    p.add_argument("--out-dir", default="", help="输出目录（默认 workspace/<corpus>/pdfs/_ad-hoc）")
+    p.add_argument("--max", type=int, default=0)
+    p.set_defaults(fn=cmd_tdm)
+    p = sub.add_parser("oa", help="PMC/仓储 OA 自动下载（无验证码）")
+    p.add_argument("--dois", default="", help="逗号分隔 DOI")
+    p.add_argument("--manifest", default="", help="manifest.csv（含 doi 列）")
+    p.add_argument("--out-dir", default="", help="输出目录（默认 workspace/<corpus>/pdfs/_ad-hoc）")
+    p.add_argument("--max", type=int, default=0)
+    p.set_defaults(fn=cmd_oa)
     p = sub.add_parser("cdp", help="订阅层批量下载（Elsevier/Turnstile，人工过一次验证后自动接力）")
     p.add_argument("--journal", default="", help="只跑名下匹配该关键词的刊")
     p.add_argument("--dois", default="", help="逗号分隔 DOI，临时几篇（不用领刊）")

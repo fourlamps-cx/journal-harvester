@@ -8,6 +8,9 @@ r"""一键启动「持久 CDP 浏览器」——给批量下载用的专用浏�
      **脱离父进程生命周期**，实现「启动一次、长期常驻」。
   3. 本机可能只有 Edge 没有 Chrome（或反过来），自动探测，不写死路径。
   4. 端口已开就复用，不重复起实例（避免多抢 9222）。
+  5. 默认禁用浏览器扩展：uBlock Origin 等会拦截 challenges.cloudflare.com 的
+     Turnstile，页面只显示「浏览器扩展或网络配置不兼容」，人工验证永远过不去。
+     需要扩展时加 --keep-extensions。
 
 用法：
   python start_cdp_browser.py                       # 默认 Edge + 9222 + 内置 profile
@@ -15,6 +18,7 @@ r"""一键启动「持久 CDP 浏览器」——给批量下载用的专用浏�
   python start_cdp_browser.py --browser chrome
   python start_cdp_browser.py --profile D:\some\profile
   python start_cdp_browser.py --url https://...     # 启动后顺带打开一个页面（预热用）
+  python start_cdp_browser.py --keep-extensions     # 保留扩展（默认禁用）
 
 启动后：
   - 浏览器窗口会一直开着（这是「持久登录态 + 已过验证 cookie」的载体，别关）。
@@ -101,6 +105,9 @@ def main():
                     help="启动后打开的页面（可传目标站做预热）")
     ap.add_argument("--force", action="store_true",
                     help="即使端口已开也另起（一般不用）")
+    ap.add_argument("--keep-extensions", action="store_true",
+                    help="保留浏览器扩展（默认禁用；uBlock 等扩展会拦截 Cloudflare Turnstile，"
+                         "导致验证页永远过不去）")
     args = ap.parse_args()
 
     if cdp_alive(args.port) and not args.force:
@@ -131,8 +138,15 @@ def main():
         "--no-first-run",
         "--no-default-browser-check",
         "--new-window",
-        args.url,
     ]
+    # 默认禁用扩展：实测 uBlock Origin 等会拦住 challenges.cloudflare.com 的
+    # Turnstile 组件，页面只显示「浏览器扩展或网络配置不兼容」，验证永远过不去。
+    if not args.keep_extensions:
+        flags += [
+            "--disable-extensions",
+            "--disable-component-extensions-with-background-pages",
+        ]
+    flags.append(args.url)
 
     # 关键：DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     # 让浏览器脱离本脚本的父进程组，脚本退出后浏览器继续常驻、CDP 不断。

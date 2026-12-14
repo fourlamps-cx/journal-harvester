@@ -28,8 +28,10 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import socket
 import sys
+import time
 import urllib.parse
 import urllib.request
 
@@ -43,7 +45,12 @@ FIELDS = ["source", "doi", "pii", "title", "year", "month", "first_author",
           "oa_channel", "status", "file", "note"]
 
 VERIFY_URL_PARTS = ("cfts/init", "turnstile", "security verification",
-                    "request verification", "pdf.sciencedirectassets.com")
+                    "request verification", "captcha", "challenge",
+                    "请稍候", "just a moment", "__cf_chl")
+
+CHALLENGE_TEXT = ("are you a robot", "captcha challenge", "verify you are human",
+                  "请稍候", "just a moment", "security verification",
+                  "checking your browser", "确认您是真人")
 
 # DOI 只放行 10.x/xxx 形态 + 限定字符集：杜绝把任意输入拼进 Crossref/doi.org URL
 _DOI_RE = re.compile(r"^10\.\d{4,9}/[A-Za-z0-9._;()/:#%+-]+$")
@@ -89,11 +96,20 @@ def crossref_meta(doi):
         check_doi(doi)
         url = f"https://api.crossref.org/works/{check_doi(doi)}"
         _assert_safe_url(url)
-        req = urllib.request.Request(url, headers={"User-Agent": _UA})
-        with urllib.request.urlopen(req, timeout=20) as r:
-            if r.status != 200:
+        # requests 比 urllib 更稳（Crossref 会按 UA 限流）；失败再退回 urllib
+        try:
+            import requests
+            r = requests.get(url, headers={"User-Agent": _UA,
+                                           "Accept": "application/json"}, timeout=30)
+            if r.status_code != 200:
                 return {}
-            m = json.load(r)["message"]
+            m = r.json()["message"]
+        except Exception:
+            req = urllib.request.Request(url, headers={"User-Agent": _UA})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                if r.status != 200:
+                    return {}
+                m = json.load(r)["message"]
         alt = m.get("alternative-id") or []
         pii = next((x for x in alt if re.fullmatch(r"S\d{16}", str(x))), "")
         authors = m.get("author") or []
@@ -121,34 +137,104 @@ def article_url(doi, pii):
 
 
 def find_pdfft(page, pii):
-    """在文章页找带 md5 token 的主文 PDF 直链（Elsevier 必需；裸 URL 会被 403）。"""
-    hrefs = []
+    """在文章页找带 md5 token 的主文 PDF 直链（Elsevier 必需；裸 URL 会被 403）。
+    优先 md5= 直链（最稳），其次 crasolve 链接；PII 匹配的优先。"""
+    best, best_score = None, -1
     for i in range(page.locator("a[href]").count()):
         h = page.locator("a[href]").nth(i).get_attribute("href") or ""
-        if "/pdfft?" in h and "main.pdf" in h:
-            if pii and pii in h:
-                hrefs.insert(0, h)
-            else:
-                hrefs.append(h)
-    if not hrefs:
+        if "/pdfft?" not in h or "main.pdf" not in h:
+            continue
+        score = 0
+        if "md5=" in h:
+            score += 2
+        if pii and pii in h:
+            score += 1
+        if score > best_score:
+            best, best_score = h, score
+    if not best:
         return None
-    h = hrefs[0]
-    return h if h.startswith("http") else "https://www.sciencedirect.com" + h
+    return best if best.startswith("http") else "https://www.sciencedirect.com" + best
 
 
-def is_verify_page(page):
+def _looks_like_challenge(page):
+    """识别 Cloudflare / ScienceDirect 的真人验证页（标题或正文）。"""
     try:
-        u = page.url.lower()
+        u = (page.url or "").lower()
         t = (page.title() or "").lower()
     except Exception:
         return False
-    return any(k in u or k in t for k in VERIFY_URL_PARTS)
+    if any(k in u or k in t for k in VERIFY_URL_PARTS):
+        return True
+    try:
+        body = page.locator("body").inner_text(timeout=2500).lower()
+    except Exception:
+        return False
+    return any(k in body for k in CHALLENGE_TEXT)
+
+
+def is_verify_page(page):
+    return _looks_like_challenge(page)
+
+
+def _article_ready(page, pii):
+    """文章页真正可读：URL 对得上、不是 challenge、正文有内容。"""
+    try:
+        u = page.url or ""
+        if pii and f"/science/article/pii/{pii}" not in u:
+            return False
+        if _looks_like_challenge(page):
+            return False
+        txt = page.locator("body").inner_text(timeout=3000)
+        return len(txt.strip()) > 400
+    except Exception:
+        return False
+
+
+def _wait_for_article(ctx, page, pii, verify_wait, verbose=True):
+    """文章页被 Cloudflare 拦时，聚焦验证标签页并等待人工完成；完成后返回文章页。"""
+    waited = 0
+    prompted = False
+    while waited < verify_wait:
+        candidates = []
+        for p in list(ctx.pages):
+            try:
+                u = p.url or ""
+            except Exception:
+                continue
+            if (not pii) or (f"/science/article/pii/{pii}" in u):
+                candidates.append(p)
+        for p in candidates:
+            if _article_ready(p, pii):
+                return p
+        if not prompted:
+            for p in list(ctx.pages):
+                try:
+                    if _looks_like_challenge(p):
+                        p.bring_to_front()
+                        break
+                except Exception:
+                    pass
+            print("\n  >>> 需要人工验证：浏览器里出现 Cloudflare CAPTCHA"
+                  "（标题「请稍候…」/「Are you a robot?」）。")
+            print(f"  >>> 请在浏览器窗口完成验证，脚本会自动等待并继续（上限 {verify_wait}s）。\n",
+                  flush=True)
+            prompted = True
+        page.wait_for_timeout(2000)
+        waited += 2
+        if verbose and waited % 10 == 0:
+            print(f"  [wait-verify] {waited}s", flush=True)
+    return None
 
 
 def has_institution(page):
     try:
         txt = page.locator("body").inner_text(timeout=8000)
-        return "Brought to you by" in txt or "Sun Yat-Sen" in txt
+        expected = os.environ.get("EXPECTED_INSTITUTION", "").strip()
+        markers = ["Brought to you by"]
+        if expected:
+            markers.append(expected)
+        low = txt.lower()
+        return any(m.lower() in low for m in markers)
     except Exception:
         return False
 
@@ -187,6 +273,75 @@ def _save_pdf_bytes(root, relname, body, tag, row, verbose=True):
     return True, row["note"]
 
 
+def _new_staging_dir(root):
+    """本轮专属下载暂存目录（放在 out_dir 内，避免污染用户 Downloads）。"""
+    stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}-{time.time_ns() % 1000000}"
+    p = _safe_path(root, ".cdp_staging", stamp)
+    os.makedirs(p, exist_ok=True)
+    return p
+
+
+def _enable_native_download_capture(ctx, page, staging):
+    """持久浏览器（connect_over_cdp 的既有 context）不会把下载交给 Playwright 的
+    download 事件：原生下载会直接落到用户 Downloads。这里用 CDP 强制把下载落到
+    本轮 staging 目录，再用目录轮询兜底（2026-12-14 实测）。"""
+    try:
+        sess = ctx.browser.new_browser_cdp_session()
+        sess.send("Browser.setDownloadBehavior", {
+            "behavior": "allow",
+            "downloadPath": os.path.abspath(staging),
+            "eventsEnabled": True,
+        })
+        return sess
+    except Exception as e:
+        print(f"  [warn] Browser.setDownloadBehavior 失败: {type(e).__name__}", flush=True)
+    try:
+        sess = ctx.new_cdp_session(page)
+        sess.send("Page.setDownloadBehavior", {
+            "behavior": "allow",
+            "downloadPath": os.path.abspath(staging),
+        })
+        return sess
+    except Exception as e:
+        print(f"  [warn] Page.setDownloadBehavior 失败: {type(e).__name__}", flush=True)
+    return None
+
+
+def _scan_completed_download(staging, before, seen):
+    """找 staging 中新增且两次采样大小一致的文件（排除 .crdownload）。"""
+    try:
+        names = os.listdir(staging)
+    except OSError:
+        return None
+    for name in names:
+        if name.endswith(".crdownload") or name.endswith(".tmp"):
+            continue
+        p = os.path.join(staging, name)
+        if p in before or not os.path.isfile(p):
+            continue
+        try:
+            sz = os.path.getsize(p)
+        except OSError:
+            continue
+        if sz < 15000:
+            continue
+        if seen.get(p) == sz:
+            return p
+        seen[p] = sz
+    return None
+
+
+def _move_into_place(src, dest):
+    """Windows 上浏览器可能仍持有句柄：重试 os.replace。"""
+    for i in range(20):
+        try:
+            os.replace(src, dest)
+            return True
+        except PermissionError:
+            time.sleep(0.5)
+    return False
+
+
 def fetch_one(ctx, row, out_dir, verify_wait, verbose=True):
     doi = row.get("doi", "")
     pii = row.get("pii", "")
@@ -209,6 +364,28 @@ def fetch_one(ctx, row, out_dir, verify_wait, verbose=True):
     while os.path.exists(dest):
         dest = _safe_path(root, f"{base}-{n}.pdf")
         n += 1
+
+    # 自动通道优先：Elsevier TDM API（无浏览器）→ PMC/仓储 OA（浏览器/直连）
+    try:
+        from tdm_fetch import is_elsevier_doi, try_tdm_download
+        if is_elsevier_doi(doi):
+            ok, note = try_tdm_download(doi, root, row=row, verbose=verbose)
+            if ok:
+                return True, note
+    except Exception as e:
+        if verbose:
+            print(f"  [tdm] {type(e).__name__}: {str(e)[:80]}", flush=True)
+    if ctx is not None:
+        try:
+            from oa_fetch import try_oa_download
+            ok, note = try_oa_download(ctx, doi, root, row=row, verbose=verbose)
+            if ok:
+                return True, note
+        except Exception as e:
+            if verbose:
+                print(f"  [oa] {type(e).__name__}: {str(e)[:80]}", flush=True)
+    if ctx is None:
+        return False, "no-cdp-browser (TDM/OA 均未命中)"
 
     note = ""
     dl_holder = {}
@@ -237,16 +414,39 @@ def fetch_one(ctx, row, out_dir, verify_wait, verbose=True):
         ctx.on("page", _attach_page)    # 上下文级兜底
     except Exception:
         pass
+
+    # 持久浏览器既有 context 的下载不走 Playwright 事件（实测落用户 Downloads）。
+    # 用 CDP 把下载重定向到本轮 staging，再按目录轮询取文件。
+    staging = _new_staging_dir(root)
+    before = set()
+    staged = None
+    staged_seen = {}
+    cdp_session = _enable_native_download_capture(ctx, page, staging)
+
     try:
         # 非 Elsevier：交给出版商直链/DOI 落地页，同样走真浏览器
         pdf_url = None
         if doi.startswith("10.1016/"):
-            page.goto(article_url(doi, pii), timeout=60000, wait_until="domcontentloaded")
-            page.wait_for_timeout(2500)
+            article_page = page
+            try:
+                page.goto(article_url(doi, pii), timeout=60000, wait_until="commit")
+                page.wait_for_timeout(2500)
+            except Exception as e:
+                # Cloudflare 挑战时 goto 常抛 ERR_CONNECTION_CLOSED/ERR_ABORTED
+                if verbose:
+                    print(f"  [article] goto {type(e).__name__}（可能 Cloudflare challenge）",
+                          flush=True)
+            if not _article_ready(page, pii):
+                article_page = _wait_for_article(ctx, page, pii, verify_wait, verbose)
+                if article_page is None:
+                    return False, "human-verification-timeout (文章页 CAPTCHA 未通过)"
             if verbose:
-                print(f"  [article] institution={has_institution(page)} title={page.title()[:50]}",
-                      flush=True)
-            pdf_url = find_pdfft(page, pii)
+                try:
+                    print(f"  [article] institution={has_institution(article_page)} "
+                          f"title={article_page.title()[:50]}", flush=True)
+                except Exception:
+                    pass
+            pdf_url = find_pdfft(article_page, pii)
             if not pdf_url:
                 note = "no-pdfft-link (可能未登录机构/文章页未加载完)"
                 return False, note
@@ -262,14 +462,30 @@ def fetch_one(ctx, row, out_dir, verify_wait, verbose=True):
                 if verbose:
                     print(f"  [goto] {type(e).__name__}（下载触发时常见）", flush=True)
 
-        # 轮询等待：下载事件 或 验证通过后跳转
+        # 轮询等待：原生下载文件 / Playwright 下载事件 / 验证通过后跳转
         waited = 0
         prompted = False
+        dl_grace = 0
         while waited < verify_wait:
-            if "dl" in dl_holder:
+            staged = _scan_completed_download(staging, before, staged_seen)
+            if staged:
                 break
+            if "dl" in dl_holder:
+                # Playwright 的 download 事件可能只是 0 字节占位；给原生下载 6s 完成
+                if dl_grace >= 6:
+                    break
+                page.wait_for_timeout(1000)
+                waited += 1
+                dl_grace += 1
+                staged = _scan_completed_download(staging, before, staged_seen)
+                if staged:
+                    break
+                continue
             page.wait_for_timeout(2000)
             waited += 2
+            staged = _scan_completed_download(staging, before, staged_seen)
+            if staged:
+                break
             if is_verify_page(page):
                 if not prompted:
                     print("\n  >>> 需要人工验证：请在浏览器窗口里通过 Cloudflare 验证（一次即可）。")
@@ -278,6 +494,38 @@ def fetch_one(ctx, row, out_dir, verify_wait, verbose=True):
                     prompted = True
             elif verbose and waited % 10 == 0:
                 print(f"  [wait] {waited}s url={page.url[:80]}", flush=True)
+
+        if not staged:
+            # 下载可能在轮询结束后才落稳定，再给 8 秒
+            deadline = time.time() + 8
+            while time.time() < deadline:
+                staged = _scan_completed_download(staging, before, staged_seen)
+                if staged:
+                    break
+                page.wait_for_timeout(1000)
+
+        if staged:
+            try:
+                with open(staged, "rb") as f:
+                    head = f.read(2048)
+                if not is_pdf(head):
+                    _move_into_place(staged, dest + ".badhtml")
+                    return False, "not-pdf (native download 可能是验证页/登录页)"
+                if not _move_into_place(staged, dest):
+                    return False, "native-download-move-failed"
+                size = os.path.getsize(dest)
+                if size < 15000:
+                    return False, f"pdf-too-small ({size}B)"
+                row["status"] = "ok"
+                row["file"] = os.path.basename(dest)
+                row["oa_channel"] = "cdp-institution"
+                row["note"] = "native-download-capture"
+                if verbose:
+                    print(f"  [OK] {os.path.basename(dest)} ({size//1024}KB) "
+                          f"via=native-download-capture", flush=True)
+                return True, row["note"]
+            except Exception as e:
+                return False, f"native-download:{type(e).__name__}:{str(e)[:120]}"
 
         if "dl" not in dl_holder:
             # 响应捕获 fallback：内联渲染时从浏览器网络栈直接取已下载的 PDF 字节。
@@ -332,6 +580,15 @@ def fetch_one(ctx, row, out_dir, verify_wait, verbose=True):
             page.close()
         except Exception:
             pass
+        try:
+            if cdp_session:
+                cdp_session.detach()
+        except Exception:
+            pass
+        try:
+            shutil.rmtree(staging, ignore_errors=True)
+        except Exception:
+            pass
 
 
 def load_manifest(path):
@@ -373,11 +630,6 @@ def main():
     if not args.manifest and not args.dois:
         ap.error("需要 --manifest 或 --dois")
 
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError:
-        sys.exit("[fatal] 需要 playwright：pip install playwright")
-
     rows, fnames = [], []
     if args.manifest:
         rows, fnames = load_manifest(args.manifest)
@@ -394,21 +646,64 @@ def main():
     print(f"本轮 {len(todo)} 篇 -> {args.out_dir}", flush=True)
 
     ok = 0
-    with sync_playwright() as pw:
-        browser = pw.chromium.connect_over_cdp(args.cdp, timeout=20000)
-        ctx = browser.contexts[0] if browser.contexts else browser.new_context()
-        for i, row in enumerate(todo, 1):
-            print(f"[{i}/{len(todo)}] {row['doi']}", flush=True)
-            good, note = fetch_one(ctx, row, args.out_dir, args.verify_wait)
-            if good:
-                ok += 1
+    remaining = []
+
+    # 阶段 1：无浏览器自动通道（Elsevier TDM API / PMC-OA 直连）
+    print("阶段1/2：TDM/PMC-OA 自动通道（无浏览器）", flush=True)
+    for i, row in enumerate(todo, 1):
+        print(f"[{i}/{len(todo)}] {row['doi']}", flush=True)
+        good, note = fetch_one(None, row, args.out_dir, args.verify_wait)
+        if good:
+            ok += 1
+        else:
+            row["status"] = "failed"
+            row["note"] = note
+            remaining.append(row)
+            print(f"  [auto-miss] {note[:140]}", flush=True)
+        if args.manifest:
+            save_manifest(rows, args.manifest, fnames)
+
+    # 阶段 2：浏览器兜底（只处理阶段 1 未命中的条目）
+    if remaining:
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            print("[warn] 没装 playwright，跳过浏览器兜底（TDM/OA 已尝试）", flush=True)
+            remaining = []
+    if remaining:
+        print(f"\n阶段2/2：浏览器 CDP 兜底（{len(remaining)} 篇）", flush=True)
+        with sync_playwright() as pw:
+            browser = None
+            last_err = None
+            for attempt in range(1, 4):
+                try:
+                    browser = pw.chromium.connect_over_cdp(args.cdp, timeout=120000)
+                    break
+                except Exception as e:
+                    last_err = e
+                    print(f"[warn] CDP 连接第 {attempt}/3 次失败: {type(e).__name__}",
+                          flush=True)
+                    time.sleep(3)
+            if browser is None:
+                print(f"[warn] 连不上 CDP {args.cdp}: {last_err}；"
+                      "这些条目保留为 failed，可稍后重跑", flush=True)
             else:
-                row["status"] = "failed"
-                row["note"] = note
-                print(f"  [FAIL] {note[:140]}", flush=True)
-            if args.manifest:
-                save_manifest(rows, args.manifest, fnames)
-        browser.close()
+                ctx = browser.contexts[0] if browser.contexts else browser.new_context()
+                for i, row in enumerate(remaining, 1):
+                    print(f"[{i}/{len(remaining)}] {row['doi']}", flush=True)
+                    good, note = fetch_one(ctx, row, args.out_dir, args.verify_wait)
+                    if good:
+                        ok += 1
+                    else:
+                        row["status"] = "failed"
+                        row["note"] = note
+                        print(f"  [FAIL] {note[:140]}", flush=True)
+                    if args.manifest:
+                        save_manifest(rows, args.manifest, fnames)
+                try:
+                    browser.close()
+                except Exception:
+                    pass
 
     print(f"\n完成：ok={ok}/{len(todo)}")
     if ok < len(todo):

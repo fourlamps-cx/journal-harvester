@@ -252,6 +252,26 @@ def direct_urls(row):
                  f"{row['pii']}/pdfft?isDTMRedir=true&download=true")]
     if d.startswith("10.1093/"):
         return []  # OUP 路径结构不稳定，直链不猜，走会话/EPMC 兜底
+    if d.startswith("10.7671/"):
+        # 华南农业大学学报：官网预览 PDF，DOI 可直接构造（2026-12 实测 200，约 849 KB）
+        return [f"https://journal.scau.edu.cn/cn/article/pdf/preview/{doi}.pdf"]
+    return []
+
+
+def cn_html_urls(row):
+    """国内期刊官网/镜像 HTML 全文候选（非 PDF，best-effort，供人工核验或 HTML 通道复用）。
+
+    畜牧兽医学报 rhhz 镜像：DOI 后缀 j.issn.0366-6964.{年}.{期}.{序号}
+      -> https://html.rhhz.net/XMSYXB/html/{年}/{期}/{年}{期}{序号}.htm
+    未被镜像的新刊返回 404（2024 年刊期实测）。中国畜牧杂志（10.19556/）门户仅开放
+    双语摘要，全文在 CNKI 订阅节点，不在脚本直链范围。
+    """
+    doi = row.get("doi") or ""
+    m = re.match(r"10\.11843/j\.issn\.0366-6964\.(\d{4})\.(\d{1,2})\.(\d+)", doi)
+    if m:
+        y, iss, art = m.groups()
+        art = str(int(art)).zfill(2)
+        return [f"https://html.rhhz.net/XMSYXB/html/{y}/{iss}/{y}{iss}{art}.htm"]
     return []
 
 
