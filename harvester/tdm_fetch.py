@@ -70,7 +70,9 @@ def load_api_key():
 
 
 def _dest_for(root, row, doi):
-    meta = crossref_meta(doi) if doi else {}
+    # 有 manifest 题名时不再请求 Crossref（批量时省一半请求，也避开 Crossref 限流）
+    need_meta = not (row and (row.get("title") or "").strip())
+    meta = crossref_meta(doi) if need_meta else {}
     if row is not None:
         for k in ("title", "year", "first_author", "journal", "pii"):
             if not row.get(k) and meta.get(k):

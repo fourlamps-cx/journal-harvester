@@ -366,26 +366,30 @@ def fetch_one(ctx, row, out_dir, verify_wait, verbose=True):
         n += 1
 
     # 自动通道优先：Elsevier TDM API（无浏览器）→ PMC/仓储 OA（浏览器/直连）
+    auto_notes = []
     try:
         from tdm_fetch import is_elsevier_doi, try_tdm_download
         if is_elsevier_doi(doi):
             ok, note = try_tdm_download(doi, root, row=row, verbose=verbose)
             if ok:
                 return True, note
+            auto_notes.append("tdm:" + note)
     except Exception as e:
+        auto_notes.append(f"tdm:{type(e).__name__}")
         if verbose:
             print(f"  [tdm] {type(e).__name__}: {str(e)[:80]}", flush=True)
-    if ctx is not None:
-        try:
-            from oa_fetch import try_oa_download
-            ok, note = try_oa_download(ctx, doi, root, row=row, verbose=verbose)
-            if ok:
-                return True, note
-        except Exception as e:
-            if verbose:
-                print(f"  [oa] {type(e).__name__}: {str(e)[:80]}", flush=True)
+    try:
+        from oa_fetch import try_oa_download
+        ok, note = try_oa_download(ctx, doi, root, row=row, verbose=verbose)
+        if ok:
+            return True, note
+        auto_notes.append("oa:" + note)
+    except Exception as e:
+        auto_notes.append(f"oa:{type(e).__name__}")
+        if verbose:
+            print(f"  [oa] {type(e).__name__}: {str(e)[:80]}", flush=True)
     if ctx is None:
-        return False, "no-cdp-browser (TDM/OA 均未命中)"
+        return False, "no-cdp-browser (" + "; ".join(auto_notes) + ")"
 
     note = ""
     dl_holder = {}
