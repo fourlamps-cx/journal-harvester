@@ -171,6 +171,7 @@ Compress-Archive -Path harvester,harvest.cmd,config.example.toml,README.md,BUILD
 | `HARVESTER_API_KEY_FILE` | 指定 `api_key.txt` 路径（优先于默认 `secrets/`） |
 | `JOURNAL_HARVESTER_SECRETS_DIR` | 指定 secrets 目录 |
 | `ELSEVIER_API_KEY` | Elsevier TDM key（也可写在 `secrets/api_key.txt` 的 `TDM_elsevier <key>`） |
+| `TDM_MIN_INTERVAL` | TDM 请求最小间隔秒数（默认 1.5；高频请求会被 Elsevier 重置连接） |
 | `UNPAYWALL_EMAIL` | Unpaywall 必需的真实邮箱 |
 | `EXPECTED_INSTITUTION` | 可选：机构页头校验文本（默认只看 `Brought to you by`） |
 

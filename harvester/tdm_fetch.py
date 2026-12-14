@@ -89,6 +89,43 @@ def _dest_for(root, row, doi):
     return dest, meta
 
 
+def _request_pdf(url, key):
+    """带退避的 TDM 请求。返回 (response|None, error_note)。"""
+    last = ""
+    for attempt in range(1, 4):
+        try:
+            r = requests.get(
+                url,
+                headers={
+                    "X-ELS-APIKey": key,
+                    "Accept": "application/pdf",
+                    "User-Agent": "journal-harvester/1.2 (TDM; +https://github.com/fourlamps-cx/journal-harvester)",
+                },
+                timeout=120,
+            )
+        except Exception as e:
+            last = f"tdm-net:{type(e).__name__}"
+            wait = 5 * attempt
+            print(f"  [tdm] {type(e).__name__}，退避 {wait}s（第 {attempt}/3 次）",
+                  flush=True)
+            time.sleep(wait)
+            continue
+        if r.status_code == 200:
+            return r, ""
+        if r.status_code in (429, 500, 502, 503, 504):
+            try:
+                wait = int(r.headers.get("Retry-After") or (5 * attempt))
+            except Exception:
+                wait = 5 * attempt
+            print(f"  [tdm] HTTP {r.status_code}，退避 {wait}s（第 {attempt}/3 次）",
+                  flush=True)
+            time.sleep(wait)
+            last = f"tdm-http-{r.status_code}"
+            continue
+        return r, f"tdm-http-{r.status_code}"
+    return None, last
+
+
 def try_tdm_download(doi, out_dir, row=None, verbose=True):
     """返回 (ok, note)。成功时把 PDF 写到 out_dir。不打印 key。"""
     key = load_api_key()
@@ -99,20 +136,15 @@ def try_tdm_download(doi, out_dir, row=None, verbose=True):
     except Exception as e:
         return False, f"tdm-path:{type(e).__name__}"
     url = f"https://api.elsevier.com/content/article/doi/{doi}?httpAccept=application/pdf"
+    r, err = _request_pdf(url, key)
     try:
-        r = requests.get(
-            url,
-            headers={
-                "X-ELS-APIKey": key,
-                "Accept": "application/pdf",
-                "User-Agent": "journal-harvester/1.2 (TDM; +https://github.com/fourlamps-cx/journal-harvester)",
-            },
-            timeout=120,
-        )
-    except Exception as e:
-        return False, f"tdm-net:{type(e).__name__}"
+        time.sleep(float(os.environ.get("TDM_MIN_INTERVAL", "1.5")))
+    except Exception:
+        time.sleep(1.5)
+    if r is None:
+        return False, err or "tdm-request-failed"
     if r.status_code != 200:
-        return False, f"tdm-http-{r.status_code}"
+        return False, err or f"tdm-http-{r.status_code}"
     body = r.content
     if body[:5] != b"%PDF-":
         ctype = (r.headers.get("content-type") or "").lower()
