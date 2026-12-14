@@ -22,6 +22,9 @@ def channel_of(row):
             return "PMC/OA"
         if c.startswith("cdp") or "native-download" in c:
             return "CDP"
+        if (c in ("unpaywall", "epmc-pdf", "openalex-pre")
+                or c.startswith("direct-")):
+            return "legacy-OA"
         if c:
             return c
         return "(ok-no-channel)"
