@@ -626,7 +626,8 @@ def main():
     ap.add_argument("--cdp", default="http://127.0.0.1:9222")
     ap.add_argument("--verify-wait", type=int, default=180,
                     help="等人工过验证的最大秒数（默认 180）")
-    ap.add_argument("--max", type=int, default=50)
+    ap.add_argument("--max", type=int, default=0,
+                    help="本轮篇数上限（0=不限制）")
     ap.add_argument("--only", default="todo", choices=["todo", "all"],
                     help="todo=只跑未成功的（默认，断点续跑）")
     args = ap.parse_args()
@@ -642,7 +643,9 @@ def main():
             check_doi(d)
             rows.append({"doi": d, "status": "todo", "source": "cli"})
         fnames = list(FIELDS)
-    todo = [r for r in rows if args.only == "all" or r.get("status") != "ok"][:args.max]
+    todo = [r for r in rows if args.only == "all" or r.get("status") != "ok"]
+    if args.max:
+        todo = todo[:args.max]
     os.makedirs(args.out_dir, exist_ok=True)
     if not todo:
         print("没有待下载条目（都已是 ok）。")

@@ -648,7 +648,7 @@ def main():
     p.add_argument("--journal", default="", help="只跑名下匹配该关键词的刊")
     p.add_argument("--all", action="store_true", help="跑全部分配表（不只自己名下）")
     p.add_argument("--dois", default="", help="逗号分隔 DOI，临时几篇（不用领刊）")
-    p.add_argument("--max", type=int, default=0, help="本轮篇数上限（0=用默认 50）")
+    p.add_argument("--max", type=int, default=0, help="本轮篇数上限（0=不限制）")
     p.add_argument("--verify-wait", type=int, default=180,
                    help="等人工过验证的最大秒数（默认 180）")
     p.set_defaults(fn=cmd_cdp)
