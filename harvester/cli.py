@@ -326,11 +326,12 @@ def cmd_cdp(args):
         return
     journals, _ = load_assignments()
     me = cfg["me"]["name"]
-    mine = my_journals(journals, me)
+    mine = (list(journals) if getattr(args, "all", False)
+            else my_journals(journals, me))
     if args.journal:
         mine = [s for s in mine if args.journal.lower() in s.lower()]
     if not mine:
-        die("你名下没有刊。先 harvest claim，或用 --dois 临时下几篇。")
+        die("没有可跑的刊。先 harvest claim，或用 --all / --dois。")
     for slug in mine:
         mani, pdfs = resolve(cfg, slug)
         if not os.path.exists(mani):
@@ -645,6 +646,7 @@ def main():
     p.set_defaults(fn=cmd_oa)
     p = sub.add_parser("cdp", help="订阅层批量下载（Elsevier/Turnstile，人工过一次验证后自动接力）")
     p.add_argument("--journal", default="", help="只跑名下匹配该关键词的刊")
+    p.add_argument("--all", action="store_true", help="跑全部分配表（不只自己名下）")
     p.add_argument("--dois", default="", help="逗号分隔 DOI，临时几篇（不用领刊）")
     p.add_argument("--max", type=int, default=0, help="本轮篇数上限（0=用默认 50）")
     p.add_argument("--verify-wait", type=int, default=180,
