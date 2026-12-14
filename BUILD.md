@@ -4,6 +4,9 @@
 命令行（CLI）、MCP stdio 服务器、Agent Skill。三者共用 `harvester/` 与 `config.toml`，
 不要各自复制一份下载逻辑。
 
+> MCP 与 Skill 是**薄包装**：它们只负责把参数转给 `harvester/`。本仓库自带 CLI；
+> MCP/Skill 的参考实现在配套项目目录（`MCP/`、`SKILLs/`），也可以按下面的接口自行放置。
+
 ## 0. 运行环境
 
 - Python **3.11+**（`tomllib` 需要 3.11；本机验证用 3.12）

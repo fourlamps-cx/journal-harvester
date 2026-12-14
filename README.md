@@ -8,8 +8,6 @@
 
 ## 注册网站（按需申请，密钥绝不入库）
 
-## 注册网站（按需申请，密钥绝不入库）
-
 | 服务 | 用途 | 是否必须 | 地址 |
 |---|---|---|---|
 | Elsevier Developer Portal | TDM API key（订阅 PDF） | 订阅刊/无 OA 副本时 | https://dev.elsevier.com/ |
