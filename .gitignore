@@ -6,6 +6,7 @@ secrets/
 # 下载产物与工作目录
 workspace/
 .mcp_jobs/
+reports/
 *.log
 __pycache__/
 *.pyc

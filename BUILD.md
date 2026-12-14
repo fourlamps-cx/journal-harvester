@@ -171,7 +171,20 @@ Compress-Archive -Path harvester,harvest.cmd,config.example.toml,README.md,BUILD
 | `UNPAYWALL_EMAIL` | Unpaywall 必需的真实邮箱 |
 | `EXPECTED_INSTITUTION` | 可选：机构页头校验文本（默认只看 `Brought to you by`） |
 
-## 7. 禁止事项
+## 7. 通道成功率报告
+
+```bash
+python harvester/channel_report.py \
+  --manifests corpus/<task>/manifests \
+  --out-dir reports/<task>
+```
+
+产出：
+
+- `channel_report.md`：状态分布、各通道 ok 数/失败数/成功率
+- `failed_dois.csv`：仍 failed/paywalled 的 DOI 清单（含期刊、通道、note）
+
+## 8. 禁止事项
 
 - 不自动破解 Cloudflare / CAPTCHA；订阅内容只走机构订阅、TDM API、OA/仓储副本。
 - 不把 key、cookie、token、机构账号、个人路径写进 README/代码/提交。
